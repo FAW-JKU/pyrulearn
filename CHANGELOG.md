@@ -41,6 +41,9 @@ is in early development (alpha): until 1.0, minor versions may change the API.
   `pyrulearn.learners.boosting` re-exports them.
 - Demo `loss_comparison`: ENDER with each loss and each impurity
   criterion on the two-class datasets, scored over the number of rules.
+- Demo `loss_heuristics`: ENDER's impurity criteria after the default
+  rule as coverage-space heuristics (WRA, Klösgen's function, linear
+  costs, ...), checked on the two-class datasets.
 
 ## 0.7.1 (2026-11-24)
 

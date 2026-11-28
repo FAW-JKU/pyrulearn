@@ -2977,6 +2977,11 @@ report and plots are checked in next to the script:
   impurity criterion that applies (constant step, gradient, gradient
   boosting, Newton, simultaneous), on the two-class datasets: accuracy,
   log-loss and the own loss on the test folds over the number of rules.
+- `loss_heuristics` -- ENDER's impurity criteria as coverage-space
+  heuristics: after the default rule, each criterion is a heuristic of
+  `p` and `n` (the gradient is WRA, Newton and gradient boosting are
+  Klösgen's function, ...), checked for every single condition and for
+  the whole first rule on the two-class datasets.
 - `seco_learners_comparison` -- CN2, PFoil, PFossil, Pypper and PyLORD
   against JRip and the Java LORD.
 - `representations` -- fit time of the four data representations over
