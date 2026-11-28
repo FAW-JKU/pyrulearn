@@ -38,6 +38,7 @@ which still re-export them.
 
 from __future__ import annotations
 
+import copy
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -52,8 +53,9 @@ from ..models import (
 )
 from ..objectives import count_open_children, stats_from_handle
 from ..objectives.losses import (  # noqa: F401  (moved there; re-exported for compatibility)
-    BoostingLoss, ExponentialLoss, LogisticLoss, LogisticMarginLoss, LRIError, MarginLoss, SigmoidLoss,
-    SquaredMarginLoss, XGBGain,
+    BoostingLoss, ConstantStep, CriterionObjective, ExponentialLoss, Gradient, GradientBoosting,
+    ImpurityCriterion, LogisticLoss, LogisticMarginLoss, LRIError, MarginLoss, Newton, SigmoidLoss,
+    Simultaneous, SquaredMarginLoss, XGBGain,
 )
 from ..rule import Rule, WeightedRule
 from .base import DEFAULT_MAX_AUTO_CONVERT_CELLS, NativeRuleLearner, produces
@@ -238,121 +240,6 @@ def _objective(w: np.ndarray, covered: np.ndarray, positive: np.ndarray) -> floa
 
 
 # ================================================================ ENDER ===
-
-
-class ImpurityCriterion(ABC):
-    """How `ENDER` scores a candidate rule while growing it -- its
-    counterpart of a rule-evaluation heuristic, called the impurity
-    ``L(rule)`` in the paper (lower is better; a rule is kept only if
-    negative). Every criterion is a function of sums over the rule's
-    covered rows, so it has two parts:
-
-    - `terms` -- per-row, per-class quantities (``n x K`` arrays), zero
-      outside the subsample `in_sample`, computed once per boosting round
-      from the scores ``F``, the one-hot classes ``Y``, the row weights
-      ``d`` and the loss's derivatives ``G``/``H``;
-    - `impurity` -- the criterion from those terms summed over the
-      covered rows (one ``K x n_conditions`` array per term), for every
-      class and candidate condition at once.
-
-    `check` refuses a loss the criterion doesn't fit."""
-
-    def check(self, loss: BoostingLoss) -> None:
-        pass
-
-    @abstractmethod
-    def terms(self, F, Y, d, G, H, loss: BoostingLoss, in_sample: np.ndarray) -> Tuple[np.ndarray, ...]:
-        raise NotImplementedError
-
-    @abstractmethod
-    def impurity(self, sums: Tuple[np.ndarray, ...], l2_regularization: float) -> np.ndarray:
-        raise NotImplementedError
-
-    def __repr__(self) -> str:
-        params = ", ".join(f"{k}={v!r}" for k, v in vars(self).items())
-        return f"{type(self).__name__}({params})"
-
-
-class ConstantStep(ImpurityCriterion):
-    """CS: the change of the loss if the covered rows' score for the
-    class rose by `beta`. Works for any loss; `beta` trades off coverage
-    against purity (larger: smaller, purer rules)."""
-
-    def __init__(self, beta: float = 0.2):
-        if beta <= 0:
-            raise ValueError(f"beta must be positive, got {beta}")
-        self.beta = beta
-
-    def terms(self, F, Y, d, G, H, loss, in_sample):
-        base = loss.values(F, Y, d)
-        D = np.empty_like(F)
-        for k in range(F.shape[1]):
-            Fk = F.copy()
-            Fk[:, k] += self.beta
-            D[:, k] = loss.values(Fk, Y, d) - base
-        return (D * in_sample[:, None],)
-
-    def impurity(self, sums, l2_regularization):
-        return sums[0]
-
-
-class Gradient(ImpurityCriterion):
-    """GD: the summed first derivative ``g`` -- the most general rules
-    (`ConstantStep` as ``beta -> 0``)."""
-
-    def terms(self, F, Y, d, G, H, loss, in_sample):
-        return (G * in_sample[:, None],)
-
-    def impurity(self, sums, l2_regularization):
-        return sums[0]
-
-
-class GradientBoosting(ImpurityCriterion):
-    """GB: ``g / sqrt(covered weight)``."""
-
-    def terms(self, F, Y, d, G, H, loss, in_sample):
-        s = in_sample[:, None]
-        return (G * s, (d[:, None] * s) * np.ones_like(G))
-
-    def impurity(self, sums, l2_regularization):
-        with np.errstate(divide="ignore", invalid="ignore"):
-            return np.where(sums[1] > 0, sums[0] / np.sqrt(sums[1]), 0.0)
-
-
-class Simultaneous(ImpurityCriterion):
-    """SM, for `ExponentialLoss` only: the loss with the rule's exact
-    weight, ``-sqrt(W+) + sqrt(W-)`` (``W+``/``W-`` the weights of the
-    covered examples of the voted/the other class)."""
-
-    def check(self, loss):
-        if not isinstance(loss, ExponentialLoss):
-            raise ValueError("Simultaneous (method='simultaneous') needs the exponential loss")
-
-    def terms(self, F, Y, d, G, H, loss, in_sample):
-        w = H * in_sample[:, None]            # both columns carry the exponential weight
-        return (w * Y, w * (1.0 - Y))
-
-    def impurity(self, sums, l2_regularization):
-        with np.errstate(invalid="ignore"):
-            return -np.sqrt(sums[0]) + np.sqrt(sums[1])
-
-
-class Newton(ImpurityCriterion):
-    """MLRules' criterion ``g / sqrt(h + lambda)`` (``lambda``: the
-    learner's `l2_regularization`), for convex losses."""
-
-    def check(self, loss):
-        if not loss.convex:
-            raise ValueError(f"Newton (method='newton') needs a convex loss, not {loss!r}")
-
-    def terms(self, F, Y, d, G, H, loss, in_sample):
-        s = in_sample[:, None]
-        return (G * s, H * s)
-
-    def impurity(self, sums, l2_regularization):
-        denom = sums[1] + l2_regularization
-        with np.errstate(divide="ignore", invalid="ignore"):
-            return np.where(denom > 0, sums[0] / np.sqrt(denom), 0.0)
 
 
 class _ENDERBase(NativeRuleLearner):
@@ -593,15 +480,28 @@ class ENDER(_ENDERBase):
     during the search; the data's row weights weight the loss.
 
     **Components and data representation.** The loss (`loss=`, a
-    `BoostingLoss`) and the impurity criterion (`method=`, an
-    `ImpurityCriterion`) are exchangeable parts. A rule is grown through
-    the representation's own primitives, so `ENDER` runs on every data
-    representation: the search walks a cover handle
-    (`initial_cover`/`refine_cover`), sums the impurity terms of every
-    open condition with one `batch_cover_sums` call per step, and builds
-    only the condition it adds (`pyrulearn.learners.seco.materialize_child`),
-    propagating constraints so that what a condition implies is never
-    scored again. `DenseENDER` is the same algorithm specialized for speed
+    `BoostingLoss`), the impurity criterion (`method=`, an
+    `ImpurityCriterion`) and the rule search (`search=`, a `RuleSearch`)
+    are exchangeable parts. The loss decides what is minimized and the
+    rule weights; the criterion how a candidate rule's reduction of the
+    loss is estimated while it is grown; the search how the candidates
+    are explored. Each round, the criterion becomes an `Objective`
+    (`CriterionObjective`: the criterion's per-row terms, summed over the
+    covered rows, as a heuristic's class counts are), and the search
+    maximizes it. The default search, `HillClimbing(optimistic_pruning=
+    False)`, is ENDER's own greedy growth: add the condition (and choose
+    the class) that lowers the impurity most, until none does; a
+    `BeamSearch` or any other rule search can take its place (the
+    criteria have no useful bound, so a branch and bound would be
+    exhaustive). The search runs on the representation's own primitives,
+    so `ENDER` runs on every data representation: it walks a cover
+    handle (`initial_cover`/`refine_cover`), sums the impurity terms of
+    every open condition with one `batch_cover_sums` call per step, and
+    builds only the condition it adds
+    (`pyrulearn.learners.seco.materialize_child`), propagating
+    constraints so that what a condition implies is never scored again.
+    `DenseENDER` is the same algorithm (with the default search)
+    specialized for speed
     on a dense matrix: same parameters, same models, 1-8x faster on
     `HorizontalBitmapRepresentation` (most with Newton steps on all rows; see
     `ROADMAP.md`). A condition that drops no row with a nonzero impurity
@@ -610,53 +510,58 @@ class ENDER(_ENDERBase):
     suggest.
     """
 
+    def __init__(
+        self,
+        n_rules: int = 500,
+        shrinkage: float = 0.1,
+        subsample: float = 0.25,
+        loss: Optional[BoostingLoss] = None,
+        method: Optional[ImpurityCriterion] = None,
+        l2_regularization: float = 0.0,
+        early_stopping: bool = False,
+        max_length: Optional[int] = None,
+        random_state: Optional[int] = 0,
+        search: Optional[RuleSearch] = None,
+    ):
+        super().__init__(n_rules=n_rules, shrinkage=shrinkage, subsample=subsample, loss=loss, method=method,
+                         l2_regularization=l2_regularization, early_stopping=early_stopping,
+                         max_length=max_length, random_state=random_state)
+        if search is not None and not isinstance(search, RuleSearch):
+            raise ValueError(f"search must be a RuleSearch, got {search!r}")
+        self.search = search
+
+    def _provenance_params(self) -> Dict[str, Any]:
+        # without a search of its own, the parameters (and so cached results) are those before
+        # `search` existed: the default search is ENDER's own growth
+        params = super()._provenance_params()
+        if params.get("search") is None:
+            params.pop("search", None)
+        return params
+
+    def _search(self) -> RuleSearch:
+        """The rule search: `search`, or ENDER's own greedy growth -- a
+        `HillClimbing` that adds the condition lowering the impurity most
+        until none does -- with `max_length` as its `max_conditions`."""
+        search = copy.copy(self.search) if self.search is not None else HillClimbing(optimistic_pruning=False)
+        if self.max_length is not None:
+            limit = getattr(search, "max_conditions", None)
+            search.max_conditions = self.max_length if limit is None else min(limit, self.max_length)
+        return search
+
     def _grower(self, data: Any):
-        dataspec = data.spec
-        all_features = frozenset(range(dataspec.n_features))
+        search = self._search()
+        initial = EmptyRuleAllFeatures().initial_candidates(data, None)
 
         def grow(terms):
-            n_terms, K = len(terms), terms[0].shape[1]
-            contributing = (np.concatenate(terms, axis=1) != 0).any(axis=1)
-            # n x (terms * K + 1): the last column counts covered contributing
-            # rows -- an exact integer, unlike the other sums
-            values = np.column_stack([np.concatenate(terms, axis=1), contributing.astype(float)])
-            current_count = float(contributing.sum())
-            rule = Rule([], dataspec=dataspec)
-            handle = data.initial_cover(None)
-            closure = parent_closure(dataspec, rule)
-            mask = all_features
-            body: List[int] = []
-            best_k, current = -1, 0.0
-            while mask and (self.max_length is None or len(body) < self.max_length):
-                feats = sorted(mask)
-                sums = data.batch_cover_sums(handle, values, feats)
-                counts = sums[-1]
-                crit = self._impurity(tuple(sums[t * K:(t + 1) * K] for t in range(n_terms)))
-                if body:
-                    # a condition dropping no contributing row changes nothing:
-                    # exactly the current impurity, though summed over other rows
-                    # it can round lower -- ENDER's dense sums can't, they always
-                    # run over the same rows. (Not for the first condition, which
-                    # ENDER compares with 0, not with the empty rule's impurity.)
-                    crit[:, counts == current_count] = current
-                while True:   # best (class, condition); same tie-break as ENDER: lowest class, then feature
-                    k, j = np.unravel_index(int(np.argmin(crit)), crit.shape)
-                    value = float(crit[k, j])
-                    if not value < current:
-                        built = None
-                        break
-                    built = materialize_child(data, dataspec, rule, closure, mask, feats[j], handle)
-                    if built is not None:
-                        break
-                    crit[:, j] = np.inf                          # contradicts the rule
-                if built is None:
-                    break
-                rule, mask, handle, closure = built
-                current, best_k, current_count = value, int(k), counts[j]
-                body.append(feats[j])
-            if body and current < 0:
-                return tuple(body), best_k, data.cover_rows(handle)
-            return None
+            objective = CriterionObjective(self._criterion(), terms, self.l2_regularization)
+            rule = search.search(data, None, objective, initial)
+            if rule is None or rule.length() == 0:
+                return None
+            cov = np.asarray(data.coverage(rule), dtype=bool)
+            k, impurity = objective.best_class(objective.columns()[cov].sum(axis=0))
+            if not impurity < 0:
+                return None
+            return tuple(lit.feature for lit in rule.conditions), k, cov
         return grow
 
 
@@ -773,11 +678,12 @@ class Boomer(ENDER):
         early_stopping: bool = False,
         max_length: Optional[int] = None,
         random_state: Optional[int] = 0,
+        search: Optional[RuleSearch] = None,
     ):
         super().__init__(
             n_rules=n_rules, shrinkage=shrinkage, subsample=subsample, loss=LogisticLoss(), method=Newton(),
             l2_regularization=l2_regularization, early_stopping=early_stopping, max_length=max_length,
-            random_state=random_state,
+            random_state=random_state, search=search,
         )
 
 

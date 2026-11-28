@@ -578,8 +578,12 @@ To write up (report or paper): the objective abstraction -- searches as
 pure strategies over an objective that owns counting, scoring and
 bounding -- is central to this package's design; class-count heuristics
 and boosting gains are its two instances so far. ENDER's
-`ImpurityCriterion` is a third candidate (its own grower is a hill
-climb on an objective of the same kind).
+`ImpurityCriterion` is the third: **done (2026-11-28)** -- each round's
+criterion is a `CriterionObjective` (a `ValueSumObjective`), and ENDER's
+grower is a `HillClimbing` on it (`search=` takes any rule search).
+The criteria have no useful bound yet (`bound_sums` is infinite), so a
+branch and bound over them is exhaustive; bounds for the convex ones
+(as `XGBGain`'s for the Newton gain) would make it practical.
 
 ## 0.3.0: every native learner on any data representation
 

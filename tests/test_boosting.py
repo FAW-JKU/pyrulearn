@@ -410,6 +410,47 @@ def test_impurity_criteria_are_components():
         DenseENDER(method=Newton(), loss=SigmoidLoss())
 
 
+def test_ender_grows_its_rules_with_any_rule_search():
+    from pyrulearn.learners.boosting import CriterionObjective
+    from pyrulearn.learners.seco import BeamSearch, HillClimbing
+    data = _numeric_data()
+    default = ENDER(n_rules=30).fit(data)
+    # the default search is ENDER's own greedy growth
+    assert str(ENDER(n_rules=30, search=HillClimbing(optimistic_pruning=False)).fit(data)) == str(default)
+    beam = ENDER(n_rules=30, search=BeamSearch(beam_width=5)).fit(data)
+    assert beam.rules and str(beam) != str(default)
+    # max_length caps the search's rule length, without changing the search the learner was given
+    given = BeamSearch(beam_width=3)
+    short = ENDER(n_rules=30, max_length=1, search=given).fit(data)
+    assert all(r.length() <= 1 for r in short.rules)
+    assert given.max_conditions is None
+    assert str(Boomer(n_rules=20, search=BeamSearch(beam_width=3)).fit(data)) != str(Boomer(n_rules=20).fit(data))
+    with pytest.raises(ValueError, match="RuleSearch"):
+        ENDER(search="greedy")
+    assert "Newton" in repr(CriterionObjective(Newton(), [np.zeros((3, 2)), np.ones((3, 2))], 1.0))
+
+
+def test_ender_without_a_search_keeps_its_cache_keys():
+    # the default search is ENDER's own growth: the parameters (and cache keys) are those before `search`
+    from pyrulearn.experiments.runner import _stable_params
+    from pyrulearn.learners.seco import BeamSearch
+    assert "search" not in ENDER()._provenance_params()
+    assert "search" in ENDER(search=BeamSearch(beam_width=5))._provenance_params()
+    method = _stable_params(ENDER(method=Newton())._provenance_params())["method"]
+    assert method["__class__"] == "pyrulearn.learners.boosting.Newton"
+
+
+def test_criterion_objective_scores_the_negated_lowest_impurity():
+    from pyrulearn.learners.boosting import CriterionObjective
+    G = np.array([[-1.0, 1.0], [-2.0, 2.0], [0.5, -0.5]])
+    objective = CriterionObjective(Gradient(), [G])
+    sums = G[:2].sum(axis=0)[:, None]                    # a rule covering the first two rows
+    assert objective.score_sums(sums, 1)[0] == pytest.approx(3.0)
+    assert objective.score_sums(sums, 0)[0] == 0.0     # the empty rule
+    assert objective.best_class(G[:2].sum(axis=0)) == (0, -3.0)
+    assert objective.best_class(G[2:].sum(axis=0)) == (1, -0.5)
+
+
 def test_boomer_and_dense_boomer_learn_the_same_model():
     data = _numeric_data()
     assert str(Boomer(n_rules=40).fit(data)) == str(DenseBoomer(n_rules=40).fit(data))

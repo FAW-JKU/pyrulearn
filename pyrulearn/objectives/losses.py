@@ -28,7 +28,7 @@ from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple, U
 import numpy as np
 
 from ..heuristics import RuleStats
-from . import Objective, ValueSumObjective, count_open_children, stats_from_handle
+from . import Objective, ValueSumObjective, ValueSums, count_open_children, stats_from_handle
 
 
 class BoostingLoss(ABC):
@@ -164,6 +164,191 @@ class SigmoidLoss(BoostingLoss):
 
     def response(self, g, h):
         return self.beta
+
+
+class ImpurityCriterion(ABC):
+    """How `ENDER` scores a candidate rule while growing it -- its
+    counterpart of a rule-evaluation heuristic, called the impurity
+    ``L(rule)`` in the paper (lower is better; a rule is kept only if
+    negative). Every criterion is a function of sums over the rule's
+    covered rows, so it has two parts:
+
+    - `terms` -- per-row, per-class quantities (``n x K`` arrays), zero
+      outside the subsample `in_sample`, computed once per boosting round
+      from the scores ``F``, the one-hot classes ``Y``, the row weights
+      ``d`` and the loss's derivatives ``G``/``H``;
+    - `impurity` -- the criterion from those terms summed over the
+      covered rows (one ``K x n_conditions`` array per term), for every
+      class and candidate condition at once.
+
+    `check` refuses a loss the criterion doesn't fit."""
+
+    def check(self, loss: BoostingLoss) -> None:
+        pass
+
+    @abstractmethod
+    def terms(self, F, Y, d, G, H, loss: BoostingLoss, in_sample: np.ndarray) -> Tuple[np.ndarray, ...]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def impurity(self, sums: Tuple[np.ndarray, ...], l2_regularization: float) -> np.ndarray:
+        raise NotImplementedError
+
+    def __repr__(self) -> str:
+        params = ", ".join(f"{k}={v!r}" for k, v in vars(self).items())
+        return f"{type(self).__name__}({params})"
+
+
+class ConstantStep(ImpurityCriterion):
+    """CS: the change of the loss if the covered rows' score for the
+    class rose by `beta`. Works for any loss; `beta` trades off coverage
+    against purity (larger: smaller, purer rules)."""
+
+    def __init__(self, beta: float = 0.2):
+        if beta <= 0:
+            raise ValueError(f"beta must be positive, got {beta}")
+        self.beta = beta
+
+    def terms(self, F, Y, d, G, H, loss, in_sample):
+        base = loss.values(F, Y, d)
+        D = np.empty_like(F)
+        for k in range(F.shape[1]):
+            Fk = F.copy()
+            Fk[:, k] += self.beta
+            D[:, k] = loss.values(Fk, Y, d) - base
+        return (D * in_sample[:, None],)
+
+    def impurity(self, sums, l2_regularization):
+        return sums[0]
+
+
+class Gradient(ImpurityCriterion):
+    """GD: the summed first derivative ``g`` -- the most general rules
+    (`ConstantStep` as ``beta -> 0``)."""
+
+    def terms(self, F, Y, d, G, H, loss, in_sample):
+        return (G * in_sample[:, None],)
+
+    def impurity(self, sums, l2_regularization):
+        return sums[0]
+
+
+class GradientBoosting(ImpurityCriterion):
+    """GB: ``g / sqrt(covered weight)``."""
+
+    def terms(self, F, Y, d, G, H, loss, in_sample):
+        s = in_sample[:, None]
+        return (G * s, (d[:, None] * s) * np.ones_like(G))
+
+    def impurity(self, sums, l2_regularization):
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.where(sums[1] > 0, sums[0] / np.sqrt(sums[1]), 0.0)
+
+
+class Simultaneous(ImpurityCriterion):
+    """SM, for `ExponentialLoss` only: the loss with the rule's exact
+    weight, ``-sqrt(W+) + sqrt(W-)`` (``W+``/``W-`` the weights of the
+    covered examples of the voted/the other class)."""
+
+    def check(self, loss):
+        if not isinstance(loss, ExponentialLoss):
+            raise ValueError("Simultaneous (method='simultaneous') needs the exponential loss")
+
+    def terms(self, F, Y, d, G, H, loss, in_sample):
+        w = H * in_sample[:, None]            # both columns carry the exponential weight
+        return (w * Y, w * (1.0 - Y))
+
+    def impurity(self, sums, l2_regularization):
+        with np.errstate(invalid="ignore"):
+            return -np.sqrt(sums[0]) + np.sqrt(sums[1])
+
+
+class Newton(ImpurityCriterion):
+    """MLRules' criterion ``g / sqrt(h + lambda)`` (``lambda``: the
+    learner's `l2_regularization`), for convex losses."""
+
+    def check(self, loss):
+        if not loss.convex:
+            raise ValueError(f"Newton (method='newton') needs a convex loss, not {loss!r}")
+
+    def terms(self, F, Y, d, G, H, loss, in_sample):
+        s = in_sample[:, None]
+        return (G * s, H * s)
+
+    def impurity(self, sums, l2_regularization):
+        denom = sums[1] + l2_regularization
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.where(denom > 0, sums[0] / np.sqrt(denom), 0.0)
+
+
+class CriterionObjective(ValueSumObjective):
+    """An `ImpurityCriterion` for one boosting round as an `Objective`, so
+    that any rule search can grow `ENDER`'s rules.
+
+    The per-row values are the criterion's `terms` for the round (``n x
+    K`` arrays, one column per class, computed from the current scores
+    and the loss's derivatives); a rule's statistics are their sums over
+    the rows it covers, as a heuristic's are the class counts. Its
+    impurity for class ``k`` is the criterion's `impurity` of those sums
+    (lower is better), and a rule votes for the class of lowest impurity,
+    so the objective -- maximized by the search -- is ``-min_k
+    impurity_k``. The empty rule scores 0, as in ENDER, where a rule is
+    kept only if its impurity is negative; so a search moves to a first
+    condition only if it lowers the impurity below 0. A condition that
+    keeps every contributing row of a non-empty rule changes nothing (it
+    gets its parent's exact sums), but the first condition is scored from
+    its own sums, as ENDER compares it with 0, not with the empty rule.
+
+    There is no useful bound (the criteria are not monotone in the
+    covered rows): `bound_sums` is infinite, so a search should not rely
+    on optimistic pruning. `best_class` gives the class a rule votes for."""
+
+    def __init__(self, criterion: ImpurityCriterion, terms: Sequence[np.ndarray],
+                 l2_regularization: float = 0.0):
+        self.criterion = criterion
+        self.terms = tuple(np.asarray(t, dtype=float) for t in terms)
+        self.l2_regularization = float(l2_regularization)
+        self.n_classes = self.terms[0].shape[1]
+
+    def __repr__(self) -> str:
+        return f"CriterionObjective({self.criterion!r}, l2_regularization={self.l2_regularization!r})"
+
+    def columns(self) -> np.ndarray:
+        return np.concatenate(self.terms, axis=1)
+
+    def impurities(self, sums: np.ndarray) -> np.ndarray:
+        """``K x k`` impurities from ``(terms * K) x k`` sums."""
+        K = self.n_classes
+        parts = tuple(sums[t * K:(t + 1) * K] for t in range(len(self.terms)))
+        return np.asarray(self.criterion.impurity(parts, self.l2_regularization), dtype=float)
+
+    def score_sums(self, sums: np.ndarray, length: Any) -> np.ndarray:
+        score = -np.min(self.impurities(sums), axis=0)
+        return np.where(np.asarray(length) == 0, 0.0, score)
+
+    def bound_sums(self, sums: np.ndarray) -> np.ndarray:
+        return np.full(sums.shape[1], np.inf)
+
+    def best_class(self, sums: np.ndarray) -> Tuple[int, float]:
+        """The class a rule with these (``terms * K``) sums votes for, and
+        its impurity (the lowest class on ties)."""
+        imp = self.impurities(np.asarray(sums, dtype=float)[:, None])[:, 0]
+        k = int(np.argmin(imp))
+        return k, float(imp[k])
+
+    def children(self, data, target_class, mask, handle, stats):
+        if stats.length > 0:
+            return super().children(data, target_class, mask, handle, stats)
+        # the first condition: scored from its own sums, never as "the same" as the empty rule
+        features = np.asarray(sorted(mask), dtype=np.int64)
+        if not len(features):
+            return super().children(data, target_class, mask, handle, stats)
+        totals = np.asarray(data.batch_cover_sums(handle, self._values, features.tolist()), dtype=float)
+        sums, count = totals[:-1], np.rint(totals[-1]).astype(np.int64)
+        alive = count != 0
+        dead = set(features[~alive].tolist())
+        return (features[alive], ValueSums(sums[:, alive], count[alive], stats.length + 1),
+                np.zeros(int(alive.sum()), dtype=bool), dead)
 
 
 class XGBGain(ValueSumObjective):

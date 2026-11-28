@@ -2972,6 +2972,11 @@ report and plots are checked in next to the script:
   selection, static and adaptive, regular and inverted; the same frames
   for the other heuristics; beam search with adaptive heuristics; and
   weighted gains (WRA, Foil gain, Klösgen's), static and adaptive.
+- `loss_comparison` -- losses and their minimization in rule boosting:
+  ENDER with the logistic, exponential and sigmoid loss, each with every
+  impurity criterion that applies (constant step, gradient, gradient
+  boosting, Newton, simultaneous), on the two-class datasets: accuracy,
+  log-loss and the own loss on the test folds over the number of rules.
 - `seco_learners_comparison` -- CN2, PFoil, PFossil, Pypper and PyLORD
   against JRip and the Java LORD.
 - `representations` -- fit time of the four data representations over

@@ -27,6 +27,21 @@ is in early development (alpha): until 1.0, minor versions may change the API.
 - All old import paths still work (the old modules re-export the moved
   classes), and cached experiment results stay valid.
 
+### Added
+
+- `ENDER` and `Boomer` take a `search=` (a `RuleSearch`): a rule is grown
+  by any rule search, which maximizes the round's impurity criterion as
+  an `Objective` (`CriterionObjective`, in `pyrulearn.objectives.losses`:
+  the criterion's per-row terms summed over the covered rows). The default,
+  `HillClimbing(optimistic_pruning=False)`, is ENDER's own greedy growth
+  and learns the same models as before (and as `DenseENDER`); cached
+  results stay valid. The impurity criteria (`ImpurityCriterion`,
+  `ConstantStep`, `Gradient`, `GradientBoosting`, `Simultaneous`,
+  `Newton`) moved to `pyrulearn.objectives.losses`;
+  `pyrulearn.learners.boosting` re-exports them.
+- Demo `loss_comparison`: ENDER with each loss and each impurity
+  criterion on the two-class datasets, scored over the number of rules.
+
 ## 0.7.1 (2026-11-24)
 
 Relative Heuristics: a heuristic is relative to the parent rule or not,

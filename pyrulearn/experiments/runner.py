@@ -280,7 +280,10 @@ _CACHE_CLASS_NAMES = {
                     "HeadStats")},
     **{f"pyrulearn.objectives.losses.{name}": f"pyrulearn.learners.boosting.{name}"
        for name in ("BoostingLoss", "LogisticLoss", "ExponentialLoss", "SigmoidLoss", "XGBGain", "MarginLoss",
-                    "LogisticMarginLoss", "SquaredMarginLoss")},
+                    "LogisticMarginLoss", "SquaredMarginLoss",
+                    # moved after 0.7.2: ENDER's impurity criteria
+                    "ImpurityCriterion", "ConstantStep", "Gradient", "GradientBoosting", "Simultaneous",
+                    "Newton")},
     "pyrulearn.objectives.losses.LRIError": "pyrulearn.learners.lri.LRIError",
     "pyrulearn.learners.boosting.LRI": "pyrulearn.learners.lri.LRI",
     "pyrulearn.learners.boosting.DenseLRI": "pyrulearn.learners.lri.DenseLRI",
