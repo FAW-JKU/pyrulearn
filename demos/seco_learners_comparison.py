@@ -120,7 +120,7 @@ FIT_TIMEOUT = 900.0
 LONG_DATASETS = ["letter"]
 LONG_FIT_TIMEOUT = 3600.0
 
-# the 69 datasets of demos/base_vs_composite.py and demos/model_vs_rule_weighting.py:
+# the 69 datasets of demos/base_vs_composite.py and demos/rule_boosting.py:
 # every small and medium two-class dataset of the catalog, and the multi-class
 # datasets of demos/rule_models.py without kropt
 BINARY_DATASETS = ["SPECT", "Titanic", "banknote-authentication", "blood-transfusion-service-center",

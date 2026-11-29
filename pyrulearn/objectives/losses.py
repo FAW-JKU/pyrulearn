@@ -304,7 +304,7 @@ class HeuristicCriterion(ImpurityCriterion):
     (`Gradient` as `WRAcc`, `GradientBoosting`/`Newton` as Klösgen's
     function, see `demos/loss_heuristics.py`). Later, the criteria and
     the heuristic on weighted coverage may part ways;
-    `demos/criteria_vs_heuristics.py` measures by how much. The totals
+    part 3 of `demos/rule_boosting.py` measures by how much. The totals
     are taken in `terms`, once per round, so an instance serves one
     learner at a time."""
 
