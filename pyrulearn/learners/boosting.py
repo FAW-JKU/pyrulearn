@@ -54,7 +54,7 @@ from ..models import (
 from ..objectives import count_open_children, stats_from_handle
 from ..objectives.losses import (  # noqa: F401  (moved there; re-exported for compatibility)
     BoostingLoss, ConstantStep, CriterionObjective, ExponentialLoss, Gradient, GradientBoosting,
-    ImpurityCriterion, LogisticLoss, LogisticMarginLoss, LRIError, MarginLoss, Newton, SigmoidLoss,
+    HeuristicCriterion, ImpurityCriterion, LogisticLoss, LogisticMarginLoss, LRIError, MarginLoss, Newton, SigmoidLoss,
     Simultaneous, SquaredMarginLoss, XGBGain,
 )
 from ..rule import Rule, WeightedRule

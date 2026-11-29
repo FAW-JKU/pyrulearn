@@ -69,7 +69,7 @@ from pyrulearn.heuristics import RuleHeuristic
 from pyrulearn.learners.boosting import (
     ENDER, ConstantStep, ExponentialLoss, Gradient, GradientBoosting, LogisticLoss, Newton, Simultaneous,
 )
-from pyrulearn.learners.seco import EmptyRuleAllFeatures, HillClimbing
+from pyrulearn.learners.seco import EmptyRuleAllFeatures, HillClimbing, Pypper
 from pyrulearn.objectives import HeadObjective
 from pyrulearn.rule import Rule
 
@@ -231,11 +231,37 @@ def best_first_condition_ties(data, fn) -> int:
     return int(np.sum(np.isclose(h, h.max(), rtol=1e-12, atol=0)))
 
 
+#: the generality check: name -> the learner
+GENERALITY = {
+    "Pypper": lambda: Pypper(),
+    "ENDER GB, 10 rounds": lambda: ENDER(n_rules=10, method=GradientBoosting()),
+    "ENDER GB, 100 rounds": lambda: ENDER(n_rules=100, method=GradientBoosting()),
+}
+
+
+def generality(data) -> dict:
+    """Per learner of `GENERALITY`, fit on the whole data: the number of
+    rules (the default rule not counted), the mean share of the examples
+    a rule covers, and the mean number of rules covering an example."""
+    out = {}
+    for name, make in GENERALITY.items():
+        rules = [r for r in make().fit(data).rules if r.length() > 0]
+        if not rules:
+            out[name] = (0, np.nan, 0.0)
+            continue
+        cov = np.array([np.asarray(data.coverage(r), dtype=bool) for r in rules])
+        out[name] = (len(rules), float(cov.mean()), float(cov.sum(axis=0).mean()))
+    return out
+
+
 def main(full: bool) -> None:
     datasets = Catalog.default().select(names=BINARY_DATASETS if full else QUICK_DATASETS)
     rows = {(c[0], c[1]): {"spreads": [], "same": 0, "tie": 0, "other": []} for c in CHECKS}
+    general = {name: [] for name in GENERALITY}
     for entry in datasets:
         data = load(entry)
+        for name, values in generality(data).items():
+            general[name].append(values)
         for loss_name, crit_name, loss, criterion, _, fn in CHECKS:
             row = rows[(loss_name, crit_name)]
             row["spreads"].append(deviation(data, loss(), criterion(), fn))
@@ -271,6 +297,18 @@ def main(full: bool) -> None:
             L.append(f"- {loss_name} / {crit_name}: " + "; ".join(lst) + "\n")
         L.append("\nThese have the other two causes of the setup: ENDER compares a first condition with 0, not "
                  "with the empty rule's score (CS), and it smooths the exponential loss's default weight.\n\n")
+    L.append("## Generality of the rules\n\nHow general are the rules of an additive model, compared with "
+             "covering? Pypper (covering with pruning) and ENDER with the logistic loss and the gradient-boosting "
+             "criterion after 10 and 100 rounds, each fit on the whole data: the number of rules (the default "
+             "rule not counted), the share of the examples a rule covers, and the number of rules that cover an "
+             "example; means over the datasets.\n\n| learner | rules | examples per rule | rules per example |\n"
+             "|---|--:|--:|--:|\n")
+    for name, values in general.items():
+        v = np.array(values, dtype=float)
+        L.append(f"| {name} | {np.nanmean(v[:, 0]):.1f} | {100 * np.nanmean(v[:, 1]):.2f}% | "
+                 f"{np.nanmean(v[:, 2]):.2f} |\n")
+    L.append("\nPypper learns rules for one class (the smaller) and leaves the other to its default rule, so an "
+             "example of the other class is often covered by no rule.\n\n")
     text = "".join(L)
     if full:
         path = os.path.join(HERE, f"{NAME}_report.md")

@@ -73,3 +73,15 @@ Other differences:
 
 These have the other two causes of the setup: ENDER compares a first condition with 0, not with the empty rule's score (CS), and it smooths the exponential loss's default weight.
 
+## Generality of the rules
+
+How general are the rules of an additive model, compared with covering? Pypper (covering with pruning) and ENDER with the logistic loss and the gradient-boosting criterion after 10 and 100 rounds, each fit on the whole data: the number of rules (the default rule not counted), the share of the examples a rule covers, and the number of rules that cover an example; means over the datasets.
+
+| learner | rules | examples per rule | rules per example |
+|---|--:|--:|--:|
+| Pypper | 4.2 | 11.89% | 0.43 |
+| ENDER GB, 10 rounds | 8.9 | 23.09% | 1.95 |
+| ENDER GB, 100 rounds | 80.4 | 17.28% | 13.74 |
+
+Pypper learns rules for one class (the smaller) and leaves the other to its default rule, so an example of the other class is often covered by no rule.
+

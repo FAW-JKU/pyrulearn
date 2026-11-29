@@ -281,6 +281,71 @@ class Newton(ImpurityCriterion):
             return np.where(denom > 0, sums[0] / np.sqrt(denom), 0.0)
 
 
+class HeuristicCriterion(ImpurityCriterion):
+    """A rule-evaluation heuristic as `ENDER`'s criterion, computed on
+    weighted coverage. For a vote for class ``k``, the examples of ``k``
+    are the positives, all others the negatives, and every example
+    weighs the magnitude ``|g_i|`` of its first derivative of the loss
+    (for the logistic loss, how wrongly the current model scores it),
+    rescaled within the positives and within the negatives so that each
+    keeps its number of examples in the subsample as its total weight --
+    the class distribution stays that of the data, as in Scholz's (2005)
+    knowledge-based sampling. The heuristic scores the weighted
+    ``tp``/``fp`` against these totals, and the impurity is minus its gain
+    over the universal rule (so a rule is kept only if it improves the
+    heuristic, as `CriterionObjective` expects) -- or, with
+    ``relative=False``, minus the heuristic itself, for one that already
+    scores 0 where a rule changes nothing, such as a cost measure that
+    estimates a rule's reduction of the loss.
+
+    Right after the default rule, all examples of a class have the same
+    ``|g_i|``, so the weights are all 1 and the heuristic scores the plain
+    counts -- and the loss's own criteria rank rules as heuristics there
+    (`Gradient` as `WRAcc`, `GradientBoosting`/`Newton` as Klösgen's
+    function, see `demos/loss_heuristics.py`). Later, the criteria and
+    the heuristic on weighted coverage may part ways;
+    `demos/criteria_vs_heuristics.py` measures by how much. The totals
+    are taken in `terms`, once per round, so an instance serves one
+    learner at a time."""
+
+    def __init__(self, heuristic: Any, relative: bool = True):
+        self.heuristic = heuristic
+        self.relative = relative
+        self._totals: Optional[Tuple[np.ndarray, np.ndarray]] = None
+
+    def __repr__(self) -> str:
+        if self.relative:
+            return f"HeuristicCriterion({self.heuristic!r})"
+        return f"HeuristicCriterion({self.heuristic!r}, relative=False)"
+
+    def terms(self, F, Y, d, G, H, loss, in_sample):
+        s = in_sample[:, None].astype(float)
+        W = np.abs(G) * s
+        pos, neg = W * Y, W * (1.0 - Y)
+        counts = ((Y * s).sum(axis=0), ((1.0 - Y) * s).sum(axis=0))
+        scaled = []
+        for part, count in zip((pos, neg), counts):
+            total = part.sum(axis=0)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                factor = np.where(total > 0, count / total, 0.0)
+            scaled.append(part * factor)
+        self._totals = counts
+        return tuple(scaled)
+
+    def impurity(self, sums, l2_regularization):
+        if self._totals is None:
+            raise RuntimeError("HeuristicCriterion.impurity before terms")
+        P, N = (t[:, None] for t in self._totals)
+        tp, fp = sums[0], sums[1]
+        stats = RuleStats(tp=tp, fp=fp, fn=np.maximum(P - tp, 0.0), tn=np.maximum(N - fp, 0.0),
+                          length=np.ones_like(tp))
+        root = RuleStats(tp=P + 0.0 * tp, fp=N + 0.0 * fp, fn=0.0 * tp, tn=0.0 * fp, length=np.ones_like(tp))
+        h = np.asarray(self.heuristic.batch_score(stats), dtype=float)
+        if self.relative:
+            h = h - np.asarray(self.heuristic.batch_score(root), dtype=float)
+        return np.where(np.isfinite(h), -h, 0.0)
+
+
 class CriterionObjective(ValueSumObjective):
     """An `ImpurityCriterion` for one boosting round as an `Objective`, so
     that any rule search can grow `ENDER`'s rules.

@@ -451,6 +451,48 @@ def test_criterion_objective_scores_the_negated_lowest_impurity():
     assert objective.best_class(G[2:].sum(axis=0)) == (1, -0.5)
 
 
+def test_heuristic_criterion_scores_weighted_coverage():
+    from pyrulearn.heuristics import CoverageDifference
+    from pyrulearn.learners.boosting import HeuristicCriterion
+    criterion = HeuristicCriterion(CoverageDifference())
+    G = np.array([[-1.0, 1.0], [-2.0, 2.0], [0.5, -0.5], [1.5, -1.5]])
+    Y = np.array([[1.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 1.0]])
+    pos, neg = criterion.terms(None, Y, None, G, None, None, np.ones(4, dtype=bool))
+    # |g| rescaled to the class counts: rows 0, 1 weigh 2/3, 4/3, rows 2, 3 weigh 1/2, 3/2
+    assert pos[:, 0] + neg[:, 0] == pytest.approx([2 / 3, 4 / 3, 0.5, 1.5])
+    sums = (pos[:2].sum(axis=0)[:, None], neg[:2].sum(axis=0)[:, None])     # the first two rows
+    # gain of tp - fp over the universal rule: class 0: (2 - 0) - (2 - 2), class 1: (0 - 2) - (2 - 2)
+    assert criterion.impurity(sums, 0.0)[:, 0] == pytest.approx([-2.0, 2.0])
+    assert repr(criterion) == f"HeuristicCriterion({CoverageDifference()!r})"
+
+
+def test_ender_with_wracc_on_gradient_weights_starts_like_gradient():
+    # right after the default rule, every weight is 1, and the gradient criterion is WRAcc times
+    # P + N (compared on the values, up to that factor: the first rules themselves may differ, as a
+    # condition for one class ties with its negation for the other, and rounding breaks the tie)
+    from pyrulearn.heuristics import WRAcc
+    from pyrulearn.learners.boosting import CriterionObjective, HeuristicCriterion
+    from pyrulearn.learners.seco import EmptyRuleAllFeatures, HillClimbing
+    data = _numeric_data()
+    labels, y_idx = np.unique(np.asarray(data.y), return_inverse=True)
+    n = len(y_idx)
+    Y = np.zeros((n, 2))
+    Y[np.arange(n), y_idx] = 1.0
+    ender, F, d = ENDER(), np.zeros((n, 2)), np.ones(n)
+    k0, alpha0 = ender._default_rule(F, Y, d)
+    F[:, k0] += alpha0
+    G, H = ender.loss.derivatives(F, Y, d)
+    everything = np.ones(n, dtype=bool)
+    objectives = [CriterionObjective(c, c.terms(F, Y, d, G, H, ender.loss, everything))
+                  for c in (Gradient(), HeuristicCriterion(WRAcc()))]
+    initial = EmptyRuleAllFeatures().initial_candidates(data, None)
+    for objective in objectives:
+        rule = HillClimbing(optimistic_pruning=False).search(data, None, objective, initial)
+        cov = np.asarray(data.coverage(rule), dtype=bool)
+        (k1, a), (k2, b) = (o.best_class(o.columns()[cov].sum(axis=0)) for o in objectives)
+        assert k1 == k2 and a < 0 and a == pytest.approx(n * b)
+
+
 def test_boomer_and_dense_boomer_learn_the_same_model():
     data = _numeric_data()
     assert str(Boomer(n_rules=40).fit(data)) == str(DenseBoomer(n_rules=40).fit(data))

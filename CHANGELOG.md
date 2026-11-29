@@ -43,7 +43,17 @@ is in early development (alpha): until 1.0, minor versions may change the API.
   criterion on the two-class datasets, scored over the number of rules.
 - Demo `loss_heuristics`: ENDER's impurity criteria after the default
   rule as coverage-space heuristics (WRA, Klösgen's function, linear
-  costs, ...), checked on the two-class datasets.
+  costs, ...), checked on the two-class datasets; also how general the
+  rules of boosting and of covering are.
+- `HeuristicCriterion` (in `pyrulearn.objectives.losses`, re-exported by
+  `pyrulearn.learners.boosting`): any rule-evaluation heuristic as
+  ENDER's criterion, scored on coverage weighted by the magnitudes of the
+  loss's gradients, rescaled so that each class keeps its number of
+  examples -- right after the default rule, the plain counts.
+- Demo `criteria_vs_heuristics`: WRA, Klösgen's function and the cost
+  measure of the constant step, each under covering, weighted covering,
+  boosting with the heuristic, and boosting with the criterion of the
+  logistic loss that equals it after the default rule.
 
 ## 0.7.1 (2026-11-24)
 

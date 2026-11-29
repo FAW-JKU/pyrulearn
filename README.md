@@ -2982,6 +2982,12 @@ report and plots are checked in next to the script:
   `p` and `n` (the gradient is WRA, Newton and gradient boosting are
   Klösgen's function, ...), checked for every single condition and for
   the whole first rule on the two-class datasets.
+- `criteria_vs_heuristics` -- one objective, four strategies: WRA,
+  Klösgen's function and the cost measure of a constant step, each under
+  covering, weighted covering, boosting with the heuristic on
+  gradient-weighted coverage (`HeuristicCriterion`), and boosting with
+  the criterion of the logistic loss that equals the heuristic after the
+  default rule (GD, GB and Newton, CS), on the two-class datasets.
 - `seco_learners_comparison` -- CN2, PFoil, PFossil, Pypper and PyLORD
   against JRip and the Java LORD.
 - `representations` -- fit time of the four data representations over
