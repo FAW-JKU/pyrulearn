@@ -3,7 +3,12 @@
 All notable changes to pyrulearn are listed here, newest first. The project
 is in early development (alpha): until 1.0, minor versions may change the API.
 
-## Unreleased
+## 0.7.2 (2026-12-03)
+
+Refinement Heuristics: relative heuristics are renamed to adaptive ones,
+the demos on refinement and selection heuristics run on 69 datasets, the
+objectives get a package of their own, and ENDER grows its rules with any
+rule search.
 
 ### Changed
 
@@ -29,6 +34,17 @@ is in early development (alpha): until 1.0, minor versions may change the API.
 - Demo `model_vs_rule_weighting` is now part 1 of the new demo
   `rule_boosting` (see below), and counts the rules without the default
   rules.
+- Heuristic demos (`heuristic_comparison`, `refinement_heuristics`): the
+  69 datasets by default, the earlier selection with `--paper-datasets`;
+  adaptive and static instead of relative and absolute in labels and
+  reports; rule-set sizes averaged as shifted geometric means across the
+  datasets; reports from complete re-runs with an empty cache.
+  `heuristic_comparison` adds m = 64 to the m-estimate sweep.
+  `refinement_heuristics` picks the best selection from m_s in {4, 8, 16}
+  throughout, shows a fixed selection (m_s = 8) next to it, adds more
+  paired tests, and plots the four matrices of the number of rules.
+- Demo `seco_learners_comparison`: PFoil with an m-estimate selection
+  (m = 8, 16, 32) or a correlation selection, and an adaptive PFossil.
 
 ### Added
 

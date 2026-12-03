@@ -1093,6 +1093,27 @@ Next:
 
 ## Other planned work
 
+- **Export cross-validation folds as Boolean features** (2026-12-03), so
+  that others can compare an algorithm on exactly the features of the
+  experiments, without pyrulearn. A library function, e.g.
+  `pyrulearn.experiments.export_cv(datasets, path, n_folds=10,
+  random_state=0, discretizer=..., include_negations=False)`, writing per
+  dataset and fold the raw and the Boolean train/test splits as CSV (with
+  a README of the format and the feature processing). To keep the export
+  from drifting from the experiments, `run_cv` and the exporter should
+  share one code path: move `run_cv`'s per-dataset loop (load, stratified
+  folds, `build_dataspec` on the training split, encode both splits) into
+  a generator that both use. Not a pseudo-learner inside `run_cv`: a
+  learner sees only the training split. A first standalone script
+  (`make_folds.py`, checked to match `run_cv`'s input exactly) exported
+  the 44 two-class datasets this way.
+  Related: `TreeDiscretizer` passes missing values to scikit-learn's
+  tree, which (scikit-learn >= 1.3) may split known from missing values
+  with the threshold `inf` -- giving a constant feature `x>=inf` and a
+  missingness indicator `x<inf` (seen in colic). Decide whether that is
+  wanted or whether missing values should be dropped before fitting the
+  tree.
+
 - **Decision tables** (Kohavi, *The Power of Decision Tables*, ECML 1995),
   as the paper's rule-models section discusses them: a schema of attributes
   (chosen by a wrapper search) and one rule per cell that holds training

@@ -163,5 +163,5 @@ __all__ = [
     "LinearCost", "LinearCostRates", "LengthPenalized", "MinimalLength", "LastRule", "InformationContent", "FoilGain", "Gain", "WeightedGain", "Correlation", "Entropy", "LikelihoodRatio", "ChiSquare",
     "LEF", "Inverted", "Adaptive", "Relative",
 ]
-__version__ = "0.7.1"
+__version__ = "0.7.2"
 
